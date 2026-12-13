@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the thesis and the ISRUC-Sleep dataset."
+title: "Optimizing Sleep Stage Classification with Deep Learning Using Sensor Data Augmentation Strategy"
+type: software
+authors:
+  - family-names: Hamza
+    given-names: Syed Muhammad
+license: MIT
+date-released: "2026-12-13"

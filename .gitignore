@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Data and artefacts
+data/
+*.npy
+*.npz
+*.pth
+*.pt
+*.pkl
+*.h5
+*.onnx
+checkpoints/
+
+# Results: keep metrics and figures; ignore bulky checkpoints and logs
+results/**/checkpoints/
+results/**/train.log
+
+# IDE and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Office and installer temp files
+~$*
+*.exe
