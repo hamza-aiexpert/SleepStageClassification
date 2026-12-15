@@ -31,3 +31,6 @@ Thumbs.db
 # Office and installer temp files
 ~$*
 *.exe
+
+# Local smoke-test output
+results/smoke*/
