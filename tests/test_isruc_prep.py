@@ -141,3 +141,22 @@ def test_build_labels_replaces_padded_wake(tmp_path: Path) -> None:
     )
     report = (tmp_path / "data" / "label_rebuild_report.csv").read_text(encoding="utf-8")
     assert "former_wake_now_unknown" in report and ",3\n" in report
+
+
+def test_find_raw_subjects_follows_linked_folders(tmp_path: Path) -> None:
+    """Google Drive shortcuts can appear as links; rglob would skip them."""
+    import os
+
+    from isruc import find_raw_subjects
+
+    real = tmp_path / "elsewhere" / "5"
+    make_recording(real, "5", n_epochs=2, codes=[0, 1])
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    try:
+        os.symlink(real, raw / "5", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Creating symlinks is not permitted here.")
+    found = find_raw_subjects(raw)
+    assert list(found) == ["5"]
+    assert found["5"][0].name == "5.rec" and found["5"][1].name == "5_1.txt"

@@ -9,6 +9,7 @@ and only needs numpy, so it does not depend on the file extension.
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -226,6 +227,24 @@ def read_hypnogram(path: str | Path) -> np.ndarray:
     return np.asarray(codes, dtype=np.int64)
 
 
+def walk_files(root: str | Path) -> List[Path]:
+    """All files under ``root``, following directory links.
+
+    ``Path.rglob`` does not descend into symlinked folders, and Google Drive
+    shortcuts mounted in Colab can appear as links.
+    """
+    files: List[Path] = []
+    seen = set()
+    for folder, dirs, names in os.walk(root, followlinks=True):
+        real = os.path.realpath(folder)
+        if real in seen:  # guard against link cycles
+            dirs[:] = []
+            continue
+        seen.add(real)
+        files.extend(Path(folder) / name for name in names)
+    return files
+
+
 def subject_id_from_path(path: Path) -> Optional[str]:
     match = re.fullmatch(r"(\d+)", path.stem)
     return match.group(1) if match else None
@@ -235,7 +254,7 @@ def find_raw_subjects(raw_dir: str | Path, scorer: int = 1) -> Dict[str, Tuple[P
     """Find ``<id>.rec`` (or ``.edf``) files and their ``<id>_<scorer>.txt`` hypnograms."""
     raw_dir = Path(raw_dir)
     found: Dict[str, Tuple[Path, Path]] = {}
-    for signal_path in sorted(raw_dir.rglob("*")):
+    for signal_path in sorted(walk_files(raw_dir)):
         if signal_path.suffix.lower() not in {".rec", ".edf"}:
             continue
         subject = subject_id_from_path(signal_path)
