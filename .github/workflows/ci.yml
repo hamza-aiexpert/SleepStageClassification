@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (Python ${{ matrix.python-version }}, CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install CPU-only PyTorch and dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements-dev.txt
+
+      - name: Run tests
+        run: pytest
+
+      - name: Synthetic smoke run
+        run: |
+          python scripts/make_synthetic_data.py --out-dir data/synthetic
+          python scripts/check_data.py --data-dir data/synthetic
+          python src/train.py --data-dir data/synthetic --output-dir results/smoke \
+            --folds 3 --epochs 2 --batch-size 8 --augment combined --save-plots
+          python src/train.py --data-dir data/synthetic --output-dir results/smoke_seq \
+            --folds 3 --epochs 1 --batch-size 4 --model seq --seq-len 5
+          python scripts/summarize_results.py "CNN=results/smoke" "CNN+BiLSTM=results/smoke_seq" \
+            --figure results/smoke/confusion_matrices.png
