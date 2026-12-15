@@ -379,6 +379,11 @@ def aggregate_folds(rows: Sequence[Dict]) -> Dict:
         name: mean_std(per_class[:, index].tolist())
         for index, name in enumerate(CLASS_NAMES)
     }
+    if all("confusion_matrix" in row for row in rows):
+        # Sum of held-out confusion matrices: every epoch is tested exactly once.
+        aggregate["confusion_matrix_total"] = np.sum(
+            [np.asarray(row["confusion_matrix"]) for row in rows], axis=0
+        ).astype(int).tolist()
     return aggregate
 
 
@@ -723,6 +728,8 @@ def main() -> None:
             "n_val": int(inner_val_indices.size),
             "n_test": int(test_indices.size),
             "per_class_f1": per_class_f1,
+            "test_subjects": test_subjects,
+            "confusion_matrix": matrix.astype(int).tolist(),
         }
         rows.append(row)
 
