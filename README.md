@@ -9,7 +9,7 @@ This repository is a corrected, reproducible rebuild of my MPhil thesis on sleep
 stage classification with sensor-data augmentation. The task is 5-class sleep
 staging (Wake, N1, N2, N3, REM) from 30-second epochs of 8-channel
 polysomnography (six EEG and two EOG channels at 200 Hz) in ISRUC-Sleep
-subgroup I (100 subjects). While rebuilding the thesis code I found that its
+subgroup I (99 of its 100 subjects; see [Method details](#method-details)). While rebuilding the thesis code I found that its
 evaluation leaked test information: epochs were split at random rather than by
 subject, normalization was fitted on the full dataset, Borderline-SMOTE was
 applied before splitting, and padded epochs carried Wake labels. This repository
@@ -131,7 +131,7 @@ Download ISRUC-Sleep subgroup I from the official site,
 <https://sleeptight.isr.uc.pt/>. The data is not redistributed here. Then:
 
 ```bash
-python scripts/prepare_isruc.py --raw-dir path/to/subgroupI --out-dir data/isruc_subgroup1
+python scripts/prepare_isruc.py --raw-dir path/to/subgroupI --out-dir data/isruc_subgroup1 --exclude 8
 python scripts/check_data.py --data-dir data/isruc_subgroup1
 ```
 
@@ -197,6 +197,12 @@ PSG, two human scorers. Labels come from scorer 1. Eight channels (LOC-A2,
 ROC-A1, F3-A2, C3-A2, O1-A2, F4-A1, C4-A1, O2-A1) at 200 Hz, so each 30-second
 epoch is 6000 × 8 samples. Unknown-stage epochs are dropped from training and
 evaluation.
+
+**Excluded subject.** Subject 8 is left out of every experiment because its
+recording has no F3 or F4 channel. All results therefore use the remaining 99
+subjects with all eight channels. The notebook passes `--exclude 8` to
+`scripts/prepare_isruc.py`, which records the exclusion in
+`excluded_subjects.json` next to the prepared data.
 
 **Evaluation protocol.** For each of 5 outer folds:
 

@@ -160,3 +160,27 @@ def test_find_raw_subjects_follows_linked_folders(tmp_path: Path) -> None:
     found = find_raw_subjects(raw)
     assert list(found) == ["5"]
     assert found["5"][0].name == "5.rec" and found["5"][1].name == "5_1.txt"
+
+
+def test_prepare_exclude_skips_subject_and_records_it(tmp_path: Path) -> None:
+    import json
+    import subprocess
+    import sys
+
+    raw = tmp_path / "raw"
+    for subject in ("1", "8"):
+        make_recording(raw / subject, subject, n_epochs=2, codes=[0, 1])
+    out = tmp_path / "out"
+    script = Path(__file__).resolve().parents[1] / "scripts" / "prepare_isruc.py"
+    cmd = [sys.executable, str(script), "--raw-dir", str(raw), "--out-dir", str(out)]
+    result = subprocess.run(cmd + ["--exclude", "8"], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert (out / "1" / "labels.npy").exists()
+    assert not (out / "8").exists()
+    assert json.loads((out / "excluded_subjects.json").read_text()) == {"excluded": ["8"]}
+
+    # Excluding a subject that was already prepared must fail loudly.
+    (out / "8").mkdir()
+    again = subprocess.run(cmd + ["--exclude", "8"], capture_output=True, text=True)
+    assert again.returncode != 0
+    assert "delete those folders" in again.stderr
