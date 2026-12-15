@@ -57,7 +57,8 @@ def parse_args() -> argparse.Namespace:
 
 def split_run(spec: str) -> Tuple[str, Path]:
     if "=" in spec:
-        label, path = spec.split("=", 1)
+        # Split at the last "=" so labels such as "BiLSTM (L=15)" work.
+        label, path = spec.rsplit("=", 1)
         return label.strip(), Path(path.strip())
     return Path(spec).name, Path(spec)
 

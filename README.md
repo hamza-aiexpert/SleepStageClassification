@@ -22,6 +22,8 @@ Clean, reproducible pipeline for 5-class sleep staging on the ISRUC-Sleep datase
 - Class-weighted cross-entropy instead of pre-split SMOTE.
 - Deterministic seeds, CSV/JSON metrics, confusion matrices, per-class reports.
 - Optional final model plus inference metadata for deployment.
+- Sequence model, leakage-free feature-space SMOTE and channel ablation
+  (see Research extensions).
 
 ## Why not SMOTE?
 
@@ -132,7 +134,55 @@ python src/train.py --data-dir data/isruc_subgroup1 --output-dir results/final \
 ```
 
 Use the same `--seed` and `--folds` for every variant so the subject-wise folds
-are identical and the comparison is fair. Quote `--data-dir` if the path contains
+are identical and the comparison is fair. Each fold is seeded with
+`seed + fold`, so a fold's model does not depend on what ran before it.
+
+## Research extensions
+
+All of these keep the same subject-wise outer folds and inner validation split.
+
+```bash
+# Sequence model: the CNN encodes each epoch, a BiLSTM reads L neighbouring epochs
+python src/train.py --data-dir data/isruc_subgroup1 --output-dir results/seq_bilstm \
+  --folds 5 --model seq --seq-len 15 --batch-size 8
+
+# Leakage-free SMOTE: Borderline-SMOTE on CNN embeddings of inner-training epochs
+python src/train.py --data-dir data/isruc_subgroup1 --output-dir results/feature_smote \
+  --folds 5 --oversample feature-smote --smote-kind borderline
+
+# Channel ablation: all (default), eeg, eog, eeg+eog, or names such as C4 / C3+C4
+python src/train.py --data-dir data/isruc_subgroup1 --output-dir results/eeg_only \
+  --folds 5 --channels-subset eeg
+python src/train.py --data-dir data/isruc_subgroup1 --output-dir results/c4_only \
+  --folds 5 --channels-subset C4
+```
+
+- **Sequence model (`--model seq`).** Training windows hold `--seq-len`
+  consecutive epochs of one subject and never cross subjects. Unscored epochs
+  inside a window give context but no loss. At test time each epoch is encoded
+  once and predicted from the window that centres it as far as the recording
+  allows, so every labeled epoch gets exactly one prediction and the metrics
+  cover the same epochs as the single-epoch CNN. The BiLSTM adds parameters
+  (about 352k in total vs about 87k for the CNN), which should be kept in mind
+  when comparing.
+- **Feature-space SMOTE (`--oversample feature-smote`).** This is the corrected
+  version of the thesis question. After the CNN is trained on inner-training
+  subjects, a scaler, SMOTE or Borderline-SMOTE, and a logistic-regression head
+  are fit on inner-training embeddings only; held-out embeddings are only
+  transformed and predicted. Each fold also records the end-to-end CNN and the
+  same head without SMOTE, so `summarize_results.py` can show whether any change
+  comes from SMOTE or from retraining the head.
+- **Channel ablation (`--channels-subset`).** Channel names come from
+  `channels.json` written by `prepare_isruc.py`; without it, the thesis order
+  LOC, ROC, F3, C3, O1, F4, C4, O2 is assumed. Normalization statistics are fit
+  on the selected channels of training subjects only.
+
+| Experiment | Accuracy | Macro-F1 | Cohen's kappa | F1 N1 | F1 REM |
+|---|---|---|---|---|---|
+| CNN + BiLSTM (L=15) | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
+| Feature-space SMOTE | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
+| EEG channels only | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
+| C4 only | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ | Quote `--data-dir` if the path contains
 spaces.
 
 ## Repository layout
@@ -140,7 +190,9 @@ spaces.
 ```text
 src/data.py             subject discovery, label mapping, splits, normalization, Dataset
 src/augmentations.py    shape-preserving EEG augmentations
-src/models.py           compact 1D CNN
+src/models.py           compact 1D CNN and CNN + BiLSTM sequence model
+src/sequence.py         per-subject windows and one-prediction-per-epoch evaluation
+src/oversample.py       feature-space SMOTE on training embeddings only
 src/train.py            subject-wise cross-validation and evaluation
 src/utils.py            seeding, metrics, JSON helpers
 src/isruc.py            raw ISRUC readers: EDF signals, hypnograms, channel names
