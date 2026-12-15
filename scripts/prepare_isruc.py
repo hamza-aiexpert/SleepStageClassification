@@ -68,8 +68,20 @@ def parse_args() -> argparse.Namespace:
         help="Resample channels whose rate differs from --target-fs (otherwise stop).",
     )
     parser.add_argument("--subjects", default=None, help="Comma-separated subset of ids.")
+    parser.add_argument(
+        "--exclude",
+        default="",
+        help=(
+            "Comma-separated ids to leave out, e.g. 8 (ISRUC subgroup I subject 8 has "
+            "no F3/F4 recording). Recorded in excluded_subjects.json in --out-dir."
+        ),
+    )
     parser.add_argument("--overwrite", action="store_true")
     return parser.parse_args()
+
+
+def _id_key(subject: str):
+    return (0, int(subject)) if subject.isdigit() else (1, subject)
 
 
 def describe_folder(raw_dir: Path, scorer: int, limit: int = 15) -> str:
@@ -218,6 +230,9 @@ def main() -> None:
     if args.subjects:
         wanted = {item.strip() for item in args.subjects.split(",")}
         subjects = {key: value for key, value in subjects.items() if key in wanted}
+    excluded = sorted({item.strip() for item in args.exclude.split(",") if item.strip()}, key=_id_key)
+    for subject in excluded:
+        subjects.pop(subject, None)
     if not subjects:
         raise SystemExit(
             f"No <id>.rec/.edf files with <id>_{args.scorer}.txt found under {args.raw_dir}.\n"
@@ -227,6 +242,16 @@ def main() -> None:
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if excluded:
+        stale = [subject for subject in excluded if (out_dir / subject).exists()]
+        if stale:
+            raise SystemExit(
+                f"Excluded subject(s) {', '.join(stale)} already have prepared data in "
+                f"{out_dir}; delete those folders so training cannot pick them up."
+            )
+        note = out_dir / "excluded_subjects.json"
+        note.write_text(json.dumps({"excluded": excluded}, indent=2) + "\n", encoding="utf-8")
+        LOGGER.info("Excluding subject(s) %s (written to %s)", ", ".join(excluded), note)
     rows = []
     failures = []
     for subject, (signal_path, label_path) in subjects.items():
