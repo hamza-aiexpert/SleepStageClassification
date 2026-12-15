@@ -25,7 +25,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from isruc import UNKNOWN_CODE, read_hypnogram  # noqa: E402
+from isruc import UNKNOWN_CODE, read_hypnogram, walk_files  # noqa: E402
 
 LOGGER = logging.getLogger("build-labels")
 
@@ -41,7 +41,7 @@ def parse_args() -> argparse.Namespace:
 
 def find_hypnogram(raw_dir: Path, subject: str, scorer: int) -> Path | None:
     name = f"{subject}_{scorer}.txt"
-    matches = sorted(raw_dir.rglob(name))
+    matches = sorted(p for p in walk_files(raw_dir) if p.name == name)
     if len(matches) > 1:
         raise ValueError(f"Several {name} files under {raw_dir}: {matches}")
     return matches[0] if matches else None

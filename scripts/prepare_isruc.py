@@ -36,6 +36,7 @@ from isruc import (  # noqa: E402
     DEFAULT_CHANNELS,
     find_raw_subjects,
     match_channels,
+    walk_files,
     read_edf_header,
     read_edf_signals,
     read_hypnogram,
@@ -69,6 +70,30 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--subjects", default=None, help="Comma-separated subset of ids.")
     parser.add_argument("--overwrite", action="store_true")
     return parser.parse_args()
+
+
+def describe_folder(raw_dir: Path, scorer: int, limit: int = 15) -> str:
+    """Explain what is in a folder that yielded no usable subjects."""
+    if not raw_dir.exists():
+        return f"The folder does not exist: {raw_dir}"
+    if not raw_dir.is_dir():
+        return f"This is a file, not a folder: {raw_dir}"
+    files = walk_files(raw_dir)
+    if not files:
+        top = sorted(p.name for p in raw_dir.iterdir())[:limit]
+        return f"No files found under {raw_dir}. Top-level entries: {top}"
+    suffixes: dict = {}
+    for path in files:
+        key = path.suffix.lower() or "(none)"
+        suffixes[key] = suffixes.get(key, 0) + 1
+    interesting = [p for p in files if p.suffix.lower() in {".rec", ".edf", ".txt", ".rar", ".zip", ".7z", ".mat"}]
+    examples = [str(p.relative_to(raw_dir)) for p in sorted(interesting)[:limit]]
+    return (
+        f"Found {len(files)} files under {raw_dir}; by extension: "
+        f"{dict(sorted(suffixes.items(), key=lambda kv: -kv[1]))}. "
+        f"Examples: {examples}. Expected <id>.rec (or .edf) next to <id>_{scorer}.txt, "
+        "for example 1/1.rec and 1/1_1.txt."
+    )
 
 
 def load_aliases(path: str | None) -> Dict[str, List[str]]:
@@ -195,7 +220,8 @@ def main() -> None:
         subjects = {key: value for key, value in subjects.items() if key in wanted}
     if not subjects:
         raise SystemExit(
-            f"No <id>.rec/.edf files with <id>_{args.scorer}.txt found under {args.raw_dir}."
+            f"No <id>.rec/.edf files with <id>_{args.scorer}.txt found under {args.raw_dir}.\n"
+            + describe_folder(Path(args.raw_dir), args.scorer)
         )
     LOGGER.info("Found %d subjects under %s", len(subjects), args.raw_dir)
 
