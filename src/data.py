@@ -1,6 +1,7 @@
 """ISRUC epoch loading, subject-wise splits, normalization, and Dataset."""
 from __future__ import annotations
 
+import json
 import random
 import re
 import warnings
@@ -14,6 +15,7 @@ from sklearn.model_selection import StratifiedGroupKFold
 from torch.utils.data import Dataset, get_worker_info
 
 from augmentations import apply_augmentations
+from isruc import DEFAULT_CHANNELS, EEG_CHANNELS, EOG_CHANNELS
 
 # ISRUC-Sleep annotation codes -> contiguous 0..4.
 # 0=Wake, 1=N1, 2=N2, 3=N3, 5=REM. Code 6 (Unknown) and anything else is dropped.
@@ -30,6 +32,53 @@ class SubjectRecord:
     time_steps: int
     valid_local_indices: np.ndarray
     valid_labels: np.ndarray
+    n_epochs: int = 0  # epochs kept on disk (after dropping trailing padding)
+    channel_names: Tuple[str, ...] = ()
+
+
+def _read_channel_names(folder: Path, channels: int) -> Tuple[Tuple[str, ...], str]:
+    """Channel order from channels.json, else the thesis-era default order."""
+    meta_path = folder / "channels.json"
+    if meta_path.exists():
+        with open(meta_path, "r", encoding="utf-8") as handle:
+            names = tuple(json.load(handle)["channels"])
+        if len(names) != channels:
+            raise ValueError(
+                f"{meta_path}: lists {len(names)} channels but input.npy has {channels}."
+            )
+        return names, "channels.json"
+    if channels == len(DEFAULT_CHANNELS):
+        return tuple(DEFAULT_CHANNELS), "default"
+    return tuple(f"ch{index}" for index in range(channels)), "generic"
+
+
+def resolve_channel_subset(spec: str, channel_names: Sequence[str]) -> List[int]:
+    """Turn ``all``, ``eeg``, ``eog``, ``eeg+eog`` or names like ``C4`` / ``C3+C4``
+    into column indices, in the file's channel order."""
+    groups = {
+        "all": tuple(channel_names),
+        "eeg": EEG_CHANNELS,
+        "eog": EOG_CHANNELS,
+    }
+    upper = {name.upper(): index for index, name in enumerate(channel_names)}
+    wanted: List[int] = []
+    for token in re.split(r"[+,]", spec):
+        token = token.strip()
+        if not token:
+            continue
+        names = groups.get(token.lower(), (token,))
+        for name in names:
+            if name.upper() not in upper:
+                raise ValueError(
+                    f"Channel {name!r} from --channels-subset {spec!r} is not in "
+                    f"the data channels {list(channel_names)}."
+                )
+            index = upper[name.upper()]
+            if index not in wanted:
+                wanted.append(index)
+    if not wanted:
+        raise ValueError(f"--channels-subset {spec!r} selects no channels.")
+    return sorted(wanted)
 
 
 def _subject_sort_key(path: Path):
@@ -158,6 +207,7 @@ def discover_subjects(
                 f"{path.name}: no valid labeled epochs remained after label mapping."
             )
 
+        channel_names, _ = _read_channel_names(path, channels)
         records.append(
             SubjectRecord(
                 subject_id=path.name,
@@ -168,6 +218,8 @@ def discover_subjects(
                 time_steps=time_steps,
                 valid_local_indices=valid_local,
                 valid_labels=valid_labels,
+                n_epochs=n_epochs,
+                channel_names=channel_names,
             )
         )
 
@@ -177,6 +229,12 @@ def discover_subjects(
         raise ValueError(
             "Inconsistent epoch shapes across subjects: "
             f"channels={sorted(channel_set)}, time_steps={sorted(time_set)}."
+        )
+    name_set = {record.channel_names for record in records}
+    if len(name_set) != 1:
+        raise ValueError(
+            f"Subjects disagree on channel order: {sorted(name_set)}. "
+            "Regenerate the arrays with scripts/prepare_isruc.py."
         )
     return records
 
@@ -260,11 +318,13 @@ def compute_norm_stats(
     indices: np.ndarray,
     mode: str = "channel",
     chunk_size: int = 256,
+    channel_indices: Optional[Sequence[int]] = None,
 ):
     """Fit normalization on the supplied epochs only.
 
     ``mode="channel"`` returns arrays of shape ``(1, channels)``;
     ``mode="global"`` returns scalars; ``mode="none"`` returns 0 and 1.
+    With ``channel_indices``, statistics cover only those channels, in order.
     """
     if mode not in {"channel", "global", "none"}:
         raise ValueError(f"Unknown normalization mode: {mode!r}")
@@ -274,7 +334,12 @@ def compute_norm_stats(
     if mode == "none":
         return np.float32(0.0), np.float32(1.0)
 
-    channels = records[0].channels
+    selected = (
+        np.arange(records[0].channels)
+        if channel_indices is None
+        else np.asarray(channel_indices, dtype=np.int64)
+    )
+    channels = int(selected.size)
     sums = np.zeros(channels, dtype=np.float64)
     sum_squares = np.zeros(channels, dtype=np.float64)
     count = 0
@@ -293,6 +358,7 @@ def compute_norm_stats(
             values = np.asarray(array[chunk], dtype=np.float64)
             if record.layout == "CT":
                 values = values.transpose(0, 2, 1)
+            values = values[:, :, selected]
             sums += values.sum(axis=(0, 1))
             sum_squares += np.square(values).sum(axis=(0, 1))
             count += values.shape[0] * values.shape[1]
@@ -348,8 +414,12 @@ class EEGDataset(Dataset):
         augmentation_probability: float = 0.5,
         seed: int = 42,
         cache_in_ram: bool = False,
+        channel_indices: Optional[Sequence[int]] = None,
     ) -> None:
         self.records = list(records)
+        self.channel_indices = (
+            None if channel_indices is None else np.asarray(channel_indices, dtype=np.int64)
+        )
         self.epoch_index = epoch_index
         self.labels = labels
         self.indices = np.asarray(indices, dtype=np.int64)
@@ -397,6 +467,8 @@ class EEGDataset(Dataset):
         )
         if record.layout == "CT":
             sample = sample.T
+        if self.channel_indices is not None:
+            sample = sample[:, self.channel_indices]
 
         sample = (sample - self.mean) / self.std
         if self.augment and self.augmentation_names:

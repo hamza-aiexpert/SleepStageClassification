@@ -18,7 +18,7 @@ import json
 import logging
 import sys
 from pathlib import Path
-from typing import Dict, List, Sequence
+from typing import Callable, Dict, List, Optional, Sequence
 
 import numpy as np
 import torch
@@ -38,10 +38,13 @@ from data import (
     compute_norm_stats,
     discover_subjects,
     inner_split,
+    resolve_channel_subset,
     seed_worker,
     subject_folds,
 )
 from models import build_model
+from oversample import extract_embeddings, fit_feature_head
+from sequence import IGNORE_INDEX, SequenceDataset, evaluate_sequence, subjects_of
 from utils import (
     CLASS_NAMES,
     NUM_CLASSES,
@@ -129,6 +132,36 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--time-steps", type=int, default=6000)
     parser.add_argument("--channels", type=int, default=8)
+    parser.add_argument(
+        "--channels-subset",
+        default="all",
+        help="Channels to use: all, eeg, eog, eeg+eog, or names such as C4 or C3+C4.",
+    )
+    parser.add_argument(
+        "--model",
+        default="cnn",
+        choices=["cnn", "seq"],
+        help="cnn: single-epoch CNN; seq: CNN encoder + BiLSTM over neighbouring epochs.",
+    )
+    parser.add_argument(
+        "--seq-len", type=int, default=15, help="Epochs per window for --model seq."
+    )
+    parser.add_argument(
+        "--seq-stride",
+        type=int,
+        default=None,
+        help="Step between training windows (default: --seq-len, no overlap).",
+    )
+    parser.add_argument("--seq-hidden", type=int, default=128, help="BiLSTM hidden size.")
+    parser.add_argument(
+        "--oversample",
+        default="none",
+        choices=["none", "feature-smote"],
+        help="feature-smote: SMOTE on CNN embeddings of inner-training epochs only.",
+    )
+    parser.add_argument(
+        "--smote-kind", default="borderline", choices=["borderline", "regular"]
+    )
     return parser.parse_args()
 
 
@@ -144,10 +177,23 @@ def validate_args(args: argparse.Namespace) -> None:
         (args.weight_decay >= 0, "--weight-decay cannot be negative."),
         (0.0 <= args.dropout < 1.0, "--dropout must be in [0, 1)."),
         (0.0 <= args.aug_prob <= 1.0, "--aug-prob must be in [0, 1]."),
+        (args.seq_len >= 1, "--seq-len must be at least 1."),
+        (args.seq_stride is None or args.seq_stride >= 1, "--seq-stride must be at least 1."),
+        (args.seq_hidden >= 1, "--seq-hidden must be at least 1."),
+        (
+            args.oversample == "none" or args.model == "cnn",
+            "--oversample feature-smote works with --model cnn only.",
+        ),
+        (
+            not args.fit_final or (args.model == "cnn" and args.oversample == "none"),
+            "--fit-final supports --model cnn without --oversample only.",
+        ),
     ]
     for valid, message in checks:
         if not valid:
             raise SystemExit(message)
+    if args.seq_stride is None:
+        args.seq_stride = args.seq_len
 
 
 def setup_logging(output_dir: Path) -> logging.Logger:
@@ -186,13 +232,19 @@ def train_one_epoch(
         targets = targets.to(device, non_blocking=True)
         optimizer.zero_grad(set_to_none=True)
         logits = model(inputs)
+        # Sequence models return (batch, L, classes); flatten to one row per epoch
+        # and skip positions marked with the ignore label (-100).
+        logits = logits.reshape(-1, logits.shape[-1])
+        targets = targets.reshape(-1)
+        labeled = targets != IGNORE_INDEX
         loss = criterion(logits, targets)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
         optimizer.step()
-        total_loss += loss.item() * targets.size(0)
-        total += targets.size(0)
-        correct += (logits.argmax(dim=1) == targets).sum().item()
+        count = int(labeled.sum().item())
+        total_loss += loss.item() * count
+        total += count
+        correct += (logits.argmax(dim=1)[labeled] == targets[labeled]).sum().item()
         if max_steps and step >= max_steps:
             break
     if total == 0:
@@ -243,7 +295,17 @@ def train_with_early_stopping(
     max_steps: int,
     logger: logging.Logger,
     tag: str,
+    evaluate_fn: Optional[Callable[[nn.Module], tuple]] = None,
 ):
+    """Train with early stopping on validation macro-F1.
+
+    ``evaluate_fn(model)`` replaces the default ``evaluate_model`` on
+    ``val_loader``; the sequence model uses it for whole-recording evaluation.
+    """
+    if evaluate_fn is None:
+        def evaluate_fn(current: nn.Module):
+            return evaluate_model(current, val_loader, criterion, device, max_steps)
+
     best_state = copy.deepcopy(model.state_dict())
     best_f1 = -1.0
     best_epoch = 0
@@ -253,9 +315,7 @@ def train_with_early_stopping(
         train_loss, train_accuracy = train_one_epoch(
             model, train_loader, criterion, optimizer, device, max_steps
         )
-        val_loss, val_metrics, _, _ = evaluate_model(
-            model, val_loader, criterion, device, max_steps
-        )
+        val_loss, val_metrics, _, _ = evaluate_fn(model)
         scheduler.step(val_metrics["f1_macro"])
 
         improved = val_metrics["f1_macro"] > best_f1 + 1e-4
@@ -379,6 +439,11 @@ def aggregate_folds(rows: Sequence[Dict]) -> Dict:
         name: mean_std(per_class[:, index].tolist())
         for index, name in enumerate(CLASS_NAMES)
     }
+    if all("confusion_matrix" in row for row in rows):
+        # Sum of held-out confusion matrices: every epoch is tested exactly once.
+        aggregate["confusion_matrix_total"] = np.sum(
+            [np.asarray(row["confusion_matrix"]) for row in rows], axis=0
+        ).astype(int).tolist()
     return aggregate
 
 
@@ -416,6 +481,7 @@ def make_loaders(
     std,
     augmentation_names: Sequence[str],
     fold_seed: int,
+    channel_indices: Optional[Sequence[int]] = None,
 ):
     train_dataset = EEGDataset(
         records,
@@ -429,6 +495,7 @@ def make_loaders(
         augmentation_probability=args.aug_prob,
         seed=fold_seed,
         cache_in_ram=args.cache_in_ram,
+        channel_indices=channel_indices,
     )
     val_dataset = EEGDataset(
         records,
@@ -439,6 +506,7 @@ def make_loaders(
         std,
         augment=False,
         cache_in_ram=args.cache_in_ram,
+        channel_indices=channel_indices,
     )
     if len(train_dataset) < 2:
         raise ValueError(
@@ -472,6 +540,7 @@ def fit_final_model(
     output_dir: Path,
     checkpoints_dir: Path,
     logger: logging.Logger,
+    channel_indices: Optional[Sequence[int]] = None,
 ) -> None:
     n_groups = np.unique(subject_ids).size
     if n_groups < 2:
@@ -487,7 +556,8 @@ def fit_final_model(
     )
 
     mean, std = compute_norm_stats(
-        records, epoch_index, train_indices, mode=args.norm
+        records, epoch_index, train_indices, mode=args.norm,
+        channel_indices=channel_indices,
     )
     train_loader, val_loader = make_loaders(
         args,
@@ -501,10 +571,11 @@ def fit_final_model(
         std,
         augmentation_names,
         fold_seed=args.seed,
+        channel_indices=channel_indices,
     )
 
     model = build_model(
-        in_channels=records[0].channels,
+        in_channels=len(channel_indices) if channel_indices is not None else records[0].channels,
         num_classes=NUM_CLASSES,
         dropout=args.dropout,
     ).to(device)
@@ -542,6 +613,8 @@ def fit_final_model(
         "std": np.asarray(std).tolist(),
         "norm_mode": args.norm,
         "channels": records[0].channels,
+        "channel_names": list(records[0].channel_names),
+        "channel_indices": None if channel_indices is None else list(channel_indices),
         "time_steps": records[0].time_steps,
         "class_names": CLASS_NAMES,
         "label_map": {str(key): value for key, value in LABEL_MAP.items()},
@@ -590,11 +663,24 @@ def main() -> None:
     )
     augmentation_names = resolve_augmentations(args.augment)
     logger.info("Augmentations: %s", augmentation_names or ["none"])
+    channel_indices = resolve_channel_subset(
+        args.channels_subset, records[0].channel_names
+    )
+    logger.info(
+        "Channels: %s (subset %r of %s)",
+        [records[0].channel_names[i] for i in channel_indices],
+        args.channels_subset,
+        list(records[0].channel_names),
+    )
 
     rows: List[Dict] = []
     for fold_number, (train_indices, test_indices) in enumerate(folds, start=1):
         logger.info("-" * 72)
         logger.info("Fold %d/%d", fold_number, args.folds)
+        # Reseed per fold so each fold's initialization and shuffling do not
+        # depend on random numbers consumed by earlier folds (for example by
+        # the extra loaders of --oversample). Same seed + fold => same model.
+        set_seed(args.seed + fold_number)
 
         inner_train_indices, inner_val_indices = inner_split(
             train_indices, labels, subject_ids, args.seed + fold_number
@@ -612,43 +698,103 @@ def main() -> None:
             raise RuntimeError("Subject leakage between inner train and validation.")
 
         mean, std = compute_norm_stats(
-            records, epoch_index, inner_train_indices, mode=args.norm
-        )
-        train_loader, val_loader = make_loaders(
-            args,
-            device,
             records,
             epoch_index,
-            labels,
             inner_train_indices,
-            inner_val_indices,
-            mean,
-            std,
-            augmentation_names,
-            fold_seed=args.seed + fold_number,
+            mode=args.norm,
+            channel_indices=channel_indices,
         )
-        test_dataset = EEGDataset(
-            records,
-            epoch_index,
-            labels,
-            test_indices,
-            mean,
-            std,
-            augment=False,
-            cache_in_ram=args.cache_in_ram,
-        )
-        test_loader = DataLoader(
-            test_dataset,
-            batch_size=args.batch_size,
-            shuffle=False,
-            num_workers=args.num_workers,
-            pin_memory=device.type == "cuda",
-        )
+        if args.model == "seq":
+            train_subject_idx = subjects_of(epoch_index, inner_train_indices)
+            val_subject_idx = subjects_of(epoch_index, inner_val_indices)
+            test_subject_idx = subjects_of(epoch_index, test_indices)
+            train_dataset = SequenceDataset(
+                records,
+                train_subject_idx,
+                length=args.seq_len,
+                stride=args.seq_stride,
+                mean=mean,
+                std=std,
+                channel_indices=channel_indices,
+                augmentation_names=augmentation_names,
+                augmentation_probability=args.aug_prob,
+                seed=args.seed + fold_number,
+                cache_in_ram=args.cache_in_ram,
+            )
+            train_loader = DataLoader(
+                train_dataset,
+                batch_size=args.batch_size,
+                shuffle=True,
+                drop_last=len(train_dataset) > args.batch_size,
+                num_workers=args.num_workers,
+                pin_memory=device.type == "cuda",
+                worker_init_fn=seed_worker,
+            )
+            val_loader = None
+            logger.info(
+                "Sequence windows: %d training windows of %d epochs (stride %d)",
+                len(train_dataset),
+                args.seq_len,
+                args.seq_stride,
+            )
+
+            def run_sequence_eval(current: nn.Module, subject_idx: List[int]):
+                return evaluate_sequence(
+                    current,
+                    records,
+                    subject_idx,
+                    length=args.seq_len,
+                    mean=mean,
+                    std=std,
+                    criterion=criterion,
+                    device=device,
+                    batch_size=args.batch_size,
+                    channel_indices=channel_indices,
+                    cache_in_ram=args.cache_in_ram,
+                )
+
+            validation_fn = lambda current: run_sequence_eval(current, val_subject_idx)
+        else:
+            train_loader, val_loader = make_loaders(
+                args,
+                device,
+                records,
+                epoch_index,
+                labels,
+                inner_train_indices,
+                inner_val_indices,
+                mean,
+                std,
+                augmentation_names,
+                fold_seed=args.seed + fold_number,
+                channel_indices=channel_indices,
+            )
+            test_dataset = EEGDataset(
+                records,
+                epoch_index,
+                labels,
+                test_indices,
+                mean,
+                std,
+                augment=False,
+                cache_in_ram=args.cache_in_ram,
+                channel_indices=channel_indices,
+            )
+            test_loader = DataLoader(
+                test_dataset,
+                batch_size=args.batch_size,
+                shuffle=False,
+                num_workers=args.num_workers,
+                pin_memory=device.type == "cuda",
+            )
+            validation_fn = None
 
         model = build_model(
-            in_channels=records[0].channels,
+            in_channels=len(channel_indices),
             num_classes=NUM_CLASSES,
             dropout=args.dropout,
+            kind=args.model,
+            seq_hidden=args.seq_hidden,
         ).to(device)
         if fold_number == 1:
             logger.info("Model parameters: %s", f"{count_parameters(model):,}")
@@ -684,11 +830,56 @@ def main() -> None:
             max_steps=args.debug_max_steps,
             logger=logger,
             tag=f"fold{fold_number}",
+            evaluate_fn=validation_fn,
         )
 
-        test_loss, test_metrics, y_true, y_pred = evaluate_model(
-            model, test_loader, criterion, device, max_steps=args.debug_max_steps
-        )
+        if args.model == "seq":
+            test_loss, test_metrics, y_true, y_pred = run_sequence_eval(
+                model, test_subject_idx
+            )
+        else:
+            test_loss, test_metrics, y_true, y_pred = evaluate_model(
+                model, test_loader, criterion, device, max_steps=args.debug_max_steps
+            )
+
+        extra: Dict = {}
+        if args.oversample == "feature-smote":
+            # Embeddings of inner-training epochs (no augmentation) and held-out
+            # epochs. Only the inner-training embeddings are used for fitting.
+            train_embed_set = EEGDataset(
+                records, epoch_index, labels, inner_train_indices, mean, std,
+                augment=False, cache_in_ram=args.cache_in_ram,
+                channel_indices=channel_indices,
+            )
+            train_x, train_y = extract_embeddings(
+                model, train_embed_set, args.batch_size, device, args.num_workers
+            )
+            test_x, test_y = extract_embeddings(
+                model, test_dataset, args.batch_size, device, args.num_workers
+            )
+            control_head, _ = fit_feature_head(train_x, train_y, args.seed + fold_number)
+            smote_head, counts_info = fit_feature_head(
+                train_x, train_y, args.seed + fold_number, smote_kind=args.smote_kind
+            )
+            control_pred = control_head.predict(test_x)
+            smote_pred = smote_head.predict(test_x)
+            extra["cnn_end_to_end"] = test_metrics
+            extra["feature_head_control"] = compute_metrics(test_y, control_pred, NUM_CLASSES)
+            extra["feature_smote_class_counts"] = counts_info
+            logger.info(
+                "Fold %d feature heads: end-to-end f1 %.4f | head without SMOTE "
+                "f1 %.4f | head with %s SMOTE f1 %.4f",
+                fold_number,
+                test_metrics["f1_macro"],
+                extra["feature_head_control"]["f1_macro"],
+                args.smote_kind,
+                compute_metrics(test_y, smote_pred, NUM_CLASSES)["f1_macro"],
+            )
+            logger.info("Training class counts before/after SMOTE: %s", counts_info)
+            # The run's reported metrics are those of the SMOTE head.
+            y_true, y_pred = test_y, smote_pred
+            test_metrics = compute_metrics(y_true, y_pred, NUM_CLASSES)
+
         report = classification_report_dict(y_true, y_pred, CLASS_NAMES)
         write_report(output_dir / f"fold_{fold_number}_report.txt", report)
 
@@ -723,6 +914,9 @@ def main() -> None:
             "n_val": int(inner_val_indices.size),
             "n_test": int(test_indices.size),
             "per_class_f1": per_class_f1,
+            "test_subjects": test_subjects,
+            "confusion_matrix": matrix.astype(int).tolist(),
+            **extra,
         }
         rows.append(row)
 
@@ -745,6 +939,7 @@ def main() -> None:
             "validation for early stopping; train-only normalization; "
             "augmentation only on training data; no pre-split SMOTE"
         ),
+        "channels_used": [records[0].channel_names[i] for i in channel_indices],
         "config": vars(args),
         "dataset": {
             "subjects": len(records),
@@ -780,6 +975,7 @@ def main() -> None:
             output_dir,
             checkpoints_dir,
             logger,
+            channel_indices=channel_indices,
         )
 
 
