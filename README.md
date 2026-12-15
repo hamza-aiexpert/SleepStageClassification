@@ -1,4 +1,4 @@
-# Subject-Independent Sleep Stage Classification on ISRUC-Sleep
+# Subject-Independent Sleep Stage Classification with Sensor-Data Augmentation
 
 [![CI](https://github.com/hamza-aiexpert/SleepStageClassification/actions/workflows/ci.yml/badge.svg)](https://github.com/hamza-aiexpert/SleepStageClassification/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -294,7 +294,7 @@ the ISRUC-Sleep dataset:
 ```bibtex
 @software{hamza_sleepstage_2026,
   author  = {Hamza, Syed Muhammad},
-  title   = {Subject-Independent Sleep Stage Classification on ISRUC-Sleep},
+  title   = {Optimizing Sleep Stage Classification with Deep Learning Using Sensor Data Augmentation Strategy},
   version = {1.0.0},
   year    = {2026},
   url     = {https://github.com/hamza-aiexpert/SleepStageClassification}

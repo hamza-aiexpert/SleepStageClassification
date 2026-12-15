@@ -1,9 +1,47 @@
 cff-version: 1.2.0
-message: "If you use this code, please cite the thesis and the ISRUC-Sleep dataset."
+message: "If you use this software, please cite it as below and also cite the ISRUC-Sleep dataset."
 title: "Optimizing Sleep Stage Classification with Deep Learning Using Sensor Data Augmentation Strategy"
 type: software
 authors:
   - family-names: Hamza
     given-names: Syed Muhammad
+version: 1.0.0
+# Set to the GitHub release date when v1.0.0 is published.
+date-released: "2026-12-15"
+repository-code: "https://github.com/hamza-aiexpert/SleepStageClassification"
+url: "https://github.com/hamza-aiexpert/SleepStageClassification"
 license: MIT
-date-released: "2026-12-13"
+abstract: >-
+  Subject-independent 5-class sleep staging (Wake, N1, N2, N3, REM) on
+  ISRUC-Sleep subgroup I with a compact 1D CNN, EEG augmentations,
+  class-weighted loss, a CNN + BiLSTM sequence model and leakage-free
+  feature-space SMOTE. Evaluation uses subject-wise cross-validation with
+  normalization, augmentation and oversampling fitted on training subjects
+  only. This is a corrected rebuild of an MPhil thesis pipeline whose
+  original evaluation leaked test information.
+keywords:
+  - sleep staging
+  - EEG
+  - polysomnography
+  - ISRUC-Sleep
+  - data augmentation
+  - deep learning
+  - subject-independent evaluation
+references:
+  - type: article
+    title: "ISRUC-Sleep: A comprehensive public dataset for sleep researchers"
+    authors:
+      - family-names: Khalighi
+        given-names: Sirvan
+      - family-names: Sousa
+        given-names: Teresa
+      - family-names: Santos
+        given-names: José Moutinho
+      - family-names: Nunes
+        given-names: Urbano
+    journal: "Computer Methods and Programs in Biomedicine"
+    volume: 124
+    start: 180
+    end: 192
+    year: 2016
+    doi: "10.1016/j.cmpb.2015.10.013"
