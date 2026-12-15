@@ -97,8 +97,28 @@ def load_run(label: str, folder: Path) -> Dict:
     if matrix is None and all("confusion_matrix" in f for f in summary.get("folds", [])):
         matrix = np.sum([f["confusion_matrix"] for f in summary["folds"]], axis=0).tolist()
 
+    # Feature-SMOTE runs also store the end-to-end CNN and a no-SMOTE head
+    # for the same encoder in every fold.
+    heads = None
+    fold_rows = summary.get("folds", [])
+    if fold_rows and all("feature_head_control" in f for f in fold_rows):
+        heads = {}
+        for name, getter in (
+            ("CNN end-to-end", lambda f: f["cnn_end_to_end"]),
+            ("Head, no SMOTE", lambda f: f["feature_head_control"]),
+            ("Head + SMOTE", lambda f: f),
+        ):
+            heads[name] = {
+                key: (
+                    float(np.mean([getter(f)[key] for f in fold_rows])),
+                    float(np.std([getter(f)[key] for f in fold_rows], ddof=0)),
+                )
+                for key in ("accuracy", "f1_macro", "kappa")
+            }
+
     config = summary.get("config", {})
     return {
+        "heads": heads,
         "label": label,
         "folder": folder,
         "stats": stats,
@@ -141,6 +161,19 @@ def markdown_table(runs: Sequence[Dict]) -> str:
         f"(seed {reference['seed']}, {reference['subjects']} subjects, "
         f"{reference['epochs']} labeled epochs)."
     )
+    for run in runs:
+        if not run.get("heads"):
+            continue
+        lines += [
+            "",
+            f"Feature-space SMOTE ({run['label']}), same encoder in every fold:",
+            "",
+            "| Classifier | Accuracy | Macro-F1 | Cohen's kappa |",
+            "|---|---|---|---|",
+        ]
+        for name, stats in run["heads"].items():
+            cells = [f"{m:.3f} ± {s:.3f}" for m, s in (stats[k] for k in ("accuracy", "f1_macro", "kappa"))]
+            lines.append(f"| {name} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
 

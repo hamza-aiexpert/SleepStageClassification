@@ -677,6 +677,10 @@ def main() -> None:
     for fold_number, (train_indices, test_indices) in enumerate(folds, start=1):
         logger.info("-" * 72)
         logger.info("Fold %d/%d", fold_number, args.folds)
+        # Reseed per fold so each fold's initialization and shuffling do not
+        # depend on random numbers consumed by earlier folds (for example by
+        # the extra loaders of --oversample). Same seed + fold => same model.
+        set_seed(args.seed + fold_number)
 
         inner_train_indices, inner_val_indices = inner_split(
             train_indices, labels, subject_ids, args.seed + fold_number
