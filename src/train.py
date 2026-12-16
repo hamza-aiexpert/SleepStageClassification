@@ -17,6 +17,7 @@ import csv
 import json
 import logging
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
@@ -222,11 +223,17 @@ def train_one_epoch(
     optimizer: torch.optim.Optimizer,
     device: torch.device,
     max_steps: int = 0,
+    progress_seconds: float = 60.0,
 ):
     model.train()
     total_loss = 0.0
     total = 0
     correct = 0
+    # One pass over a full fold can take many minutes, so report progress
+    # roughly every ``progress_seconds`` instead of staying silent until the end.
+    logger = logging.getLogger("sleep-stage")
+    n_steps = min(len(loader), max_steps) if max_steps else len(loader)
+    started = last_report = time.perf_counter()
     for step, (inputs, targets) in enumerate(loader, start=1):
         inputs = inputs.to(device, non_blocking=True)
         targets = targets.to(device, non_blocking=True)
@@ -245,6 +252,14 @@ def train_one_epoch(
         total_loss += loss.item() * count
         total += count
         correct += (logits.argmax(dim=1)[labeled] == targets[labeled]).sum().item()
+        now = time.perf_counter()
+        if progress_seconds > 0 and now - last_report >= progress_seconds and step < n_steps:
+            rate = step / (now - started)
+            logger.info(
+                "  step %d/%d | %.1f batches/s | about %.0f min left in this pass",
+                step, n_steps, rate, (n_steps - step) / rate / 60,
+            )
+            last_report = now
         if max_steps and step >= max_steps:
             break
     if total == 0:
@@ -639,6 +654,11 @@ def main() -> None:
     set_seed(args.seed)
     device = get_device(args.device)
     logger.info("Device: %s", device)
+    if device.type == "cpu":
+        logger.warning(
+            "Training on CPU. At full ISRUC scale one pass over a fold takes many "
+            "minutes; use a GPU runtime for the real experiments."
+        )
     logger.info("Arguments:\n%s", json.dumps(vars(args), indent=2))
 
     records = discover_subjects(
@@ -697,6 +717,10 @@ def main() -> None:
         if set(train_subjects) & set(val_subjects):
             raise RuntimeError("Subject leakage between inner train and validation.")
 
+        logger.info(
+            "Computing normalization statistics over %d training epochs...",
+            len(inner_train_indices),
+        )
         mean, std = compute_norm_stats(
             records,
             epoch_index,
