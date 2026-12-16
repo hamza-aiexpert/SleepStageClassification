@@ -166,3 +166,28 @@ def test_synthetic_end_to_end(tmp_path: Path) -> None:
         check=True, capture_output=True, text=True, encoding="utf-8",
     ).stdout
     assert "| Smoke |" in table and (tmp_path / "cm.png").exists()
+
+
+def test_train_one_epoch_reports_progress(caplog: pytest.LogCaptureFixture) -> None:
+    """Long passes must log progress instead of staying silent."""
+    import logging
+
+    import torch
+    from torch.utils.data import DataLoader, TensorDataset
+
+    from models import build_model
+    from train import train_one_epoch
+
+    torch.manual_seed(0)
+    data = TensorDataset(torch.randn(24, 2, 600), torch.randint(0, 5, (24,)))
+    loader = DataLoader(data, batch_size=4)
+    model = build_model(2, 5, 0.0)
+    optimizer = torch.optim.Adam(model.parameters())
+    with caplog.at_level(logging.INFO, logger="sleep-stage"):
+        train_one_epoch(
+            model, loader, torch.nn.CrossEntropyLoss(), optimizer,
+            torch.device("cpu"), progress_seconds=1e-9,
+        )
+    lines = [r.getMessage() for r in caplog.records if "batches/s" in r.getMessage()]
+    assert lines and lines[0].strip().startswith("step 1/6")
+    assert not any("step 6/6" in line for line in lines)  # no line for the last step
