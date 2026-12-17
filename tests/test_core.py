@@ -191,3 +191,45 @@ def test_train_one_epoch_reports_progress(caplog: pytest.LogCaptureFixture) -> N
     lines = [r.getMessage() for r in caplog.records if "batches/s" in r.getMessage()]
     assert lines and lines[0].strip().startswith("step 1/6")
     assert not any("step 6/6" in line for line in lines)  # no line for the last step
+
+
+def test_fold_resume_matches_uninterrupted_run(tmp_path: Path) -> None:
+    """A run stopped after fold 1 and restarted must give the same results."""
+    data = tmp_path / "synthetic"
+    subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "make_synthetic_data.py"),
+         "--out-dir", str(data), "--num-subjects", "6", "--epochs-per-subject", "10",
+         "--time-steps", "600"],
+        check=True, capture_output=True, text=True,
+    )
+
+    def train(out: Path, *extra: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(ROOT / "src" / "train.py"), "--data-dir", str(data),
+             "--output-dir", str(out), "--folds", "3", "--epochs", "1",
+             "--batch-size", "4", "--time-steps", "600", "--augment", "noise", *extra],
+            capture_output=True, text=True,
+        )
+
+    full, resumed = tmp_path / "full", tmp_path / "resumed"
+    assert train(full).returncode == 0
+    assert train(resumed).returncode == 0
+    # Simulate a disconnect during fold 2: only fold 1 was saved.
+    for name in ("fold_2.json", "fold_3.json"):
+        (resumed / "folds" / name).unlink()
+    (resumed / "summary.json").unlink()
+    second = train(resumed)
+    assert second.returncode == 0, second.stderr
+    log = second.stderr + second.stdout
+    assert "Fold 1 already finished" in log and "Fold 2 already finished" not in log
+
+    def folds(out: Path) -> list:
+        return json.loads((out / "summary.json").read_text(encoding="utf-8"))["folds"]
+
+    assert folds(resumed) == folds(full)
+
+    # A saved fold from different settings must not be mixed in.
+    changed = train(resumed, "--lr", "0.01")
+    assert changed.returncode != 0
+    assert "different settings" in changed.stderr
+    assert train(resumed, "--lr", "0.01", "--no-resume").returncode == 0

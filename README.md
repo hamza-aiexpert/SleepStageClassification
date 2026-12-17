@@ -190,6 +190,13 @@ subjects, confusion matrices, mean ± std), `fold_metrics.csv`,
 Checkpoints go to `checkpoints/` and are not committed. `--fit-final` also
 trains a deployable model on all subjects and writes `inference_metadata.json`.
 
+Each finished fold is also saved to `folds/fold_{k}.json`. If a run is
+interrupted, for example by a Colab disconnect, starting the same command again
+skips the finished folds and gives the same results as an uninterrupted run,
+because every fold is seeded with `seed + fold`. Saved folds from different
+settings or data are refused rather than mixed. `--no-resume` retrains every
+fold.
+
 ## Method details
 
 **Data.** ISRUC-Sleep subgroup I: 100 subjects with sleep disorders, full-night
