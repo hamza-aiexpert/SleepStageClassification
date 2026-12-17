@@ -124,6 +124,14 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--save-plots", action="store_true")
     parser.add_argument(
+        "--no-resume",
+        action="store_true",
+        help=(
+            "Retrain every fold. By default each finished fold is saved to "
+            "<output-dir>/folds/ and skipped when the same run is started again."
+        ),
+    )
+    parser.add_argument(
         "--fit-final",
         action="store_true",
         help="After cross-validation, fit a deployable model on all subjects.",
@@ -642,6 +650,51 @@ def fit_final_model(
     logger.info("Saved final model to %s", checkpoints_dir / "final_model.pt")
 
 
+# Arguments that do not change a fold's result; a fold saved with different
+# values of these may still be reused.
+RESUME_IGNORED_ARGS = {
+    "output_dir", "num_workers", "device", "save_plots", "fit_final", "no_resume",
+}
+
+
+def resume_fingerprint(args: argparse.Namespace, n_subjects: int, n_epochs: int) -> Dict:
+    config = {k: v for k, v in sorted(vars(args).items()) if k not in RESUME_IGNORED_ARGS}
+    return {"config": config, "subjects": n_subjects, "labeled_epochs": n_epochs}
+
+
+def load_finished_fold(
+    path: Path, fingerprint: Dict, test_subjects: List, logger: logging.Logger
+) -> Optional[Dict]:
+    """Return the saved row of a finished fold, or None if there is none.
+
+    Refuses to mix folds from a different configuration or dataset, because the
+    aggregate would then describe no single experiment.
+    """
+    if not path.exists():
+        return None
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        logger.warning("Ignoring unreadable %s; the fold will be retrained.", path)
+        return None
+    if saved.get("fingerprint") != fingerprint:
+        raise SystemExit(
+            f"{path} was saved by a run with different settings or data. Use a new "
+            "--output-dir, delete the folds/ folder, or pass --no-resume."
+        )
+    row = saved["row"]
+    if row.get("test_subjects") != test_subjects:
+        raise SystemExit(f"{path} holds different test subjects; delete it to retrain.")
+    return row
+
+
+def save_finished_fold(path: Path, fingerprint: Dict, row: Dict, device: str) -> None:
+    # Write to a temporary file first so a disconnect cannot leave half a file.
+    temporary = path.with_suffix(".tmp")
+    write_json(temporary, {"fingerprint": fingerprint, "device": device, "row": row})
+    temporary.replace(path)
+
+
 def main() -> None:
     args = parse_args()
     validate_args(args)
@@ -694,9 +747,27 @@ def main() -> None:
     )
 
     rows: List[Dict] = []
+    folds_dir = output_dir / "folds"
+    fingerprint = resume_fingerprint(args, len(records), int(labels.size))
+    parameters_logged = False
     for fold_number, (train_indices, test_indices) in enumerate(folds, start=1):
         logger.info("-" * 72)
         logger.info("Fold %d/%d", fold_number, args.folds)
+        fold_file = folds_dir / f"fold_{fold_number}.json"
+        if not args.no_resume:
+            saved_row = load_finished_fold(
+                fold_file,
+                fingerprint,
+                sorted(set(subject_ids[test_indices].tolist())),
+                logger,
+            )
+            if saved_row is not None:
+                logger.info(
+                    "Fold %d already finished (f1 %.4f); loaded from %s",
+                    fold_number, saved_row["f1_macro"], fold_file,
+                )
+                rows.append(saved_row)
+                continue
         # Reseed per fold so each fold's initialization and shuffling do not
         # depend on random numbers consumed by earlier folds (for example by
         # the extra loaders of --oversample). Same seed + fold => same model.
@@ -820,8 +891,9 @@ def main() -> None:
             kind=args.model,
             seq_hidden=args.seq_hidden,
         ).to(device)
-        if fold_number == 1:
+        if not parameters_logged:
             logger.info("Model parameters: %s", f"{count_parameters(model):,}")
+            parameters_logged = True
 
         if args.class_weights:
             weights = build_class_weights(
@@ -943,6 +1015,10 @@ def main() -> None:
             **extra,
         }
         rows.append(row)
+        # Round-trip through JSON so a fold loaded on resume is identical to
+        # one computed in this run (numpy values become plain numbers).
+        save_finished_fold(fold_file, fingerprint, row, device.type)
+        rows[-1] = json.loads(fold_file.read_text(encoding="utf-8"))["row"]
 
         logger.info(
             "Fold %d test: acc %.4f | precision %.4f | recall %.4f | "
