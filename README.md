@@ -70,9 +70,10 @@ axis of `(6000, 8)` epochs, and replaces a fully connected layer tied to the
 
 ## Results
 
-> **Pending.** The full ISRUC subgroup I runs have not been completed yet. The
-> tables will be filled only from the `summary.json` and `fold_metrics.csv`
-> files those runs write, using `scripts/summarize_results.py`.
+The first four rows come from full runs on ISRUC subgroup I (99 subjects,
+89,283 labeled epochs, 8 channels) and were produced by
+`scripts/summarize_results.py` from each run's `summary.json`. The research
+extensions have not been run yet.
 
 All rows use `--seed 42 --folds 5`, so every experiment sees exactly the same
 subject-wise folds. Values are mean ± std over the 5 held-out folds.
@@ -81,10 +82,10 @@ subject-wise folds. Values are mean ± std over the 5 held-out folds.
 
 | Experiment | Accuracy | Macro-F1 | Cohen's kappa | F1 N1 | F1 REM |
 |---|---|---|---|---|---|
-| Baseline CNN | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
-| + Gaussian noise | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
-| + Combined augmentations | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
-| + Class weights | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
+| Baseline CNN | 0.768 ± 0.031 | 0.736 ± 0.031 | 0.699 ± 0.040 | 0.445 ± 0.036 | 0.761 ± 0.058 |
+| + Gaussian noise | 0.772 ± 0.027 | 0.741 ± 0.029 | 0.704 ± 0.034 | 0.456 ± 0.045 | 0.768 ± 0.056 |
+| + Combined augmentations | 0.762 ± 0.026 | 0.733 ± 0.029 | 0.692 ± 0.034 | 0.451 ± 0.058 | 0.760 ± 0.054 |
+| + Class weights | 0.741 ± 0.028 | 0.722 ± 0.029 | 0.670 ± 0.036 | 0.470 ± 0.032 | 0.734 ± 0.059 |
 
 **Research extensions**
 
@@ -95,8 +96,19 @@ subject-wise folds. Values are mean ± std over the 5 held-out folds.
 | EEG channels only | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
 | C4 only | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
 
-The combined held-out confusion matrices will be saved to
-`docs/figures/confusion_matrices.png`.
+What the four runs show, read from the per-fold files:
+
+- Gaussian noise and combined augmentations change macro-F1 by less than
+  0.01, well inside the fold-to-fold spread, so neither is clearly better
+  than the baseline.
+- Class weights raise N1 recall (0.39 to 0.52 in the summed confusion
+  matrices) but lower Wake and N2 recall; accuracy and kappa are lower than
+  the baseline in all 5 folds.
+- N1 is the hardest stage in every run (F1 0.45 to 0.47); it is most often
+  predicted as N2.
+- Fold 3 is the weakest fold in all four runs (macro-F1 0.67 to 0.69).
+
+![Held-out confusion matrices summed over the 5 folds](docs/figures/confusion_matrices.png)
 
 ## How to reproduce
 
