@@ -70,10 +70,9 @@ axis of `(6000, 8)` epochs, and replaces a fully connected layer tied to the
 
 ## Results
 
-The first four rows come from full runs on ISRUC subgroup I (99 subjects,
-89,283 labeled epochs, 8 channels) and were produced by
-`scripts/summarize_results.py` from each run's `summary.json`. The research
-extensions have not been run yet.
+Every row comes from a full run on ISRUC subgroup I (99 subjects, 89,283
+labeled epochs) and was produced by `scripts/summarize_results.py` from that
+run's `summary.json`.
 
 All rows use `--seed 42 --folds 5`, so every experiment sees exactly the same
 subject-wise folds. Values are mean ± std over the 5 held-out folds.
@@ -87,16 +86,7 @@ subject-wise folds. Values are mean ± std over the 5 held-out folds.
 | + Combined augmentations | 0.762 ± 0.026 | 0.733 ± 0.029 | 0.692 ± 0.034 | 0.451 ± 0.058 | 0.760 ± 0.054 |
 | + Class weights | 0.741 ± 0.028 | 0.722 ± 0.029 | 0.670 ± 0.036 | 0.470 ± 0.032 | 0.734 ± 0.059 |
 
-**Research extensions**
-
-| Experiment | Accuracy | Macro-F1 | Cohen's kappa | F1 N1 | F1 REM |
-|---|---|---|---|---|---|
-| CNN + BiLSTM (L=15) | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
-| Feature-space SMOTE | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
-| EEG channels only | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
-| C4 only | _pending_ | _pending_ | _pending_ | _pending_ | _pending_ |
-
-What the four runs show, read from the per-fold files:
+What these four runs show, read from the per-fold files:
 
 - Gaussian noise and combined augmentations change macro-F1 by less than
   0.01, well inside the fold-to-fold spread, so neither is clearly better
@@ -109,6 +99,41 @@ What the four runs show, read from the per-fold files:
 - Fold 3 is the weakest fold in all four runs (macro-F1 0.67 to 0.69).
 
 ![Held-out confusion matrices summed over the 5 folds](docs/figures/confusion_matrices.png)
+
+**Research extensions**
+
+| Experiment | Accuracy | Macro-F1 | Cohen's kappa | F1 N1 | F1 REM |
+|---|---|---|---|---|---|
+| CNN + BiLSTM (L=15) | 0.753 ± 0.023 | 0.721 ± 0.022 | 0.680 ± 0.030 | 0.453 ± 0.023 | 0.725 ± 0.045 |
+| Feature-space SMOTE | 0.737 ± 0.018 | 0.716 ± 0.019 | 0.667 ± 0.023 | 0.456 ± 0.034 | 0.749 ± 0.043 |
+| EEG channels only | 0.761 ± 0.019 | 0.728 ± 0.022 | 0.690 ± 0.026 | 0.431 ± 0.050 | 0.753 ± 0.031 |
+| C4 only | 0.727 ± 0.017 | 0.674 ± 0.023 | 0.645 ± 0.021 | 0.292 ± 0.058 | 0.690 ± 0.037 |
+
+The feature-space SMOTE run also scores two controls on the same encoder in
+every fold:
+
+| Classifier | Accuracy | Macro-F1 | Cohen's kappa |
+|---|---|---|---|
+| CNN end-to-end | 0.768 ± 0.031 | 0.736 ± 0.031 | 0.699 ± 0.040 |
+| Head, no SMOTE | 0.775 ± 0.025 | 0.745 ± 0.031 | 0.709 ± 0.033 |
+| Head + Borderline-SMOTE | 0.737 ± 0.018 | 0.716 ± 0.019 | 0.667 ± 0.023 |
+
+What the extensions show:
+
+- Borderline-SMOTE in feature space lowers macro-F1 compared with the same
+  head without SMOTE in all 5 folds. Against the baseline CNN's confusion
+  matrix it raises N1 recall (0.39 to 0.48) and N3 recall (0.82 to 0.90), but
+  N2 recall falls from 0.81 to 0.58, mostly to N1 and N3.
+- The head without SMOTE is above the end-to-end CNN in 4 of 5 folds, by
+  0.009 macro-F1 on average.
+- The CNN + BiLSTM is above the baseline in 3 folds and below it in 2, so
+  15-epoch context did not give a clear gain with these settings.
+- Dropping the two EOG channels costs 0.008 macro-F1 on average (above the
+  baseline in 2 of 5 folds).
+- A single C4 channel is below the baseline in all 5 folds, and N1 suffers
+  most (F1 0.29).
+
+![Held-out confusion matrices of the research extensions](docs/figures/confusion_matrices_extensions.png)
 
 ## How to reproduce
 
@@ -191,6 +216,9 @@ python src/train.py --data-dir $D --output-dir results/c4_only       --folds 5 -
 python scripts/summarize_results.py "Baseline CNN=results/baseline" \
   "+ Gaussian noise=results/noise" "+ Combined augmentations=results/combined" \
   "+ Class weights=results/weighted" --figure docs/figures/confusion_matrices.png
+python scripts/summarize_results.py "CNN + BiLSTM (L=15)=results/seq_bilstm" \
+  "Feature-space SMOTE=results/feature_smote" "EEG channels only=results/eeg_only" \
+  "C4 only=results/c4_only" --figure docs/figures/confusion_matrices_extensions.png
 ```
 
 Quote `--data-dir` if the path contains spaces. `summarize_results.py` refuses
