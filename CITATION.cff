@@ -28,6 +28,16 @@ keywords:
   - deep learning
   - subject-independent evaluation
 references:
+  - type: thesis
+    title: "Optimizing Sleep Stage Classification with Deep Learning Using Sensor Data Augmentation Strategy"
+    authors:
+      - family-names: Hamza
+        given-names: Syed Muhammad
+    thesis-type: MPhil thesis
+    institution:
+      name: University of the Punjab
+    year: 2025
+    month: 12
   - type: article
     title: "ISRUC-Sleep: A comprehensive public dataset for sleep researchers"
     authors:

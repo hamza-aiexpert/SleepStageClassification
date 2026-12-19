@@ -5,9 +5,10 @@
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 <!-- Add the Zenodo DOI badge here after the v1.0 release is archived. -->
 
-This repository is a corrected, reproducible rebuild of my MPhil thesis on sleep
-stage classification with sensor-data augmentation. The task is 5-class sleep
-staging (Wake, N1, N2, N3, REM) from 30-second epochs of 8-channel
+This repository is a corrected, reproducible rebuild of my MPhil thesis
+(University of the Punjab, December 2025) on sleep stage classification with
+sensor-data augmentation. The task is 5-class sleep staging (Wake, N1, N2,
+N3, REM) from 30-second epochs of 8-channel
 polysomnography (six EEG and two EOG channels at 200 Hz) in ISRUC-Sleep
 subgroup I (99 of its 100 subjects; see [Method details](#method-details)). While rebuilding the thesis code I found that its
 evaluation leaked test information: epochs were split at random rather than by
@@ -342,7 +343,9 @@ tests/                 pytest suite (run in CI on every push)
 
 If you use this code, please cite it via the repository's **"Cite this
 repository"** button (generated from [`CITATION.cff`](CITATION.cff)), and cite
-the ISRUC-Sleep dataset:
+the ISRUC-Sleep dataset. The thesis entry is for the original work; its
+reported numbers came from the leaky protocol described above and are not
+results of this repository.
 
 ```bibtex
 @software{hamza_sleepstage_2026,
@@ -351,6 +354,15 @@ the ISRUC-Sleep dataset:
   version = {1.0.0},
   year    = {2026},
   url     = {https://github.com/hamza-aiexpert/SleepStageClassification}
+}
+
+@mastersthesis{hamza_thesis_2025,
+  author  = {Hamza, Syed Muhammad},
+  title   = {Optimizing Sleep Stage Classification with Deep Learning Using Sensor Data Augmentation Strategy},
+  school  = {University of the Punjab},
+  type    = {MPhil thesis},
+  year    = {2025},
+  month   = dec
 }
 
 @article{khalighi2016isruc,
@@ -365,7 +377,6 @@ the ISRUC-Sleep dataset:
 ```
 
 <!-- After the Zenodo release: add `doi = {...}` to the software entry. -->
-<!-- Thesis citation: add institution and year once confirmed. -->
 
 ## License
 
